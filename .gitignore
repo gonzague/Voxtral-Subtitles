@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+env/
+.venv/
+.gradio/
+
+# Temp/output files
+temp_audio.mp3
+temp_video.mp4
+subtitles.ass
+subtitles.srt
+output_video.mp4
+*.srt
+*.zip
+*.mp4
+!examples/*.mp4

@@ -1,32 +1,10 @@
 import gradio as gr
-import threading
 from utils import *
-
-def run_with_timeout(func, args, kwargs, timeout=300):
-    """Run a function with a timeout."""
-    result = [None]
-    error = [None]
-
-    def target():
-        try:
-            result[0] = func(*args, **kwargs)
-        except Exception as e:
-            error[0] = str(e)
-
-    thread = threading.Thread(target=target)
-    thread.start()
-    thread.join(timeout=timeout)
-
-    if thread.is_alive():
-        # If the thread is still running after the timeout, consider it failed
-        return None, "Processing timed out after 5 minutes."
-    if error[0]:
-        return None, error[0]
-    return result[0], None
 
 def process_uploaded_video(
     video_file,
     diarize,
+    srt_only=False,
     font_size=24,
     background_style="None",
     alignment="Bottom Center",
@@ -39,6 +17,7 @@ def process_uploaded_video(
     try:
         cleanup_files()
         video_path = video_file.name
+        video_title = sanitize_filename(os.path.splitext(os.path.basename(video_path))[0])
         progress(0.1, desc="Extracting audio from video...")
         audio_path, extract_error = run_with_timeout(
             lambda: extract_audio_from_video(video_path),
@@ -120,30 +99,33 @@ def process_uploaded_video(
                 speaker_colors[speaker] = default_colors[len(speaker_colors) % len(default_colors)]
         speaker_colors["speaker_null"] = text_color
 
-        progress(0.5, desc="Generating overlay...")
-        processed_video, overlay_error = run_with_timeout(
-            lambda: overlay_subtitles(
-                video_path,
-                audio_path,
-                subtitles,
-                font_size,
-                background_style,
-                alignment,
-                text_color,
-                speaker_colors,
-                incoming_color,
-                font_name,
-                progress=progress,
-                add_logo=True
-            ),
-            args=(),
-            kwargs={},
-            timeout=300
-        )
-        if overlay_error:
-            raise Exception(overlay_error)
-
         raw_subtitles_html = generate_raw_subtitles_html(subtitles, speaker_colors)
+        srt_path = create_srt_file(subtitles, srt_path=f"{video_title}.srt")
+
+        processed_video = None
+        if not srt_only:
+            progress(0.5, desc="Generating overlay...")
+            processed_video, overlay_error = run_with_timeout(
+                lambda: overlay_subtitles(
+                    video_path,
+                    audio_path,
+                    subtitles,
+                    font_size,
+                    background_style,
+                    alignment,
+                    text_color,
+                    speaker_colors,
+                    incoming_color,
+                    font_name,
+                    progress=progress,
+                    add_logo=True
+                ),
+                args=(),
+                kwargs={},
+                timeout=300
+            )
+            if overlay_error:
+                raise Exception(overlay_error)
 
         # Clean up temporary files
         temp_files = ["temp_audio.mp3", "subtitles.ass"]
@@ -152,12 +134,12 @@ def process_uploaded_video(
                 os.remove(file)
 
         progress(1.0, desc="Done.")
-        return processed_video, None, gr.HTML(visible=True, value=raw_subtitles_html)
+        return processed_video, None, gr.HTML(visible=True, value=raw_subtitles_html), gr.File(visible=True, value=srt_path)
 
     except Exception as e:
         cleanup_files()
         progress(0, desc="Failed to process video.")
-        return None, str(e), gr.HTML(visible=False)
+        return None, str(e), gr.HTML(visible=False), gr.File(visible=False)
 
 def vo_subtitles_tab():
     with gr.TabItem("VO Subtitles", elem_classes="gradio-tabitem"):
@@ -175,7 +157,13 @@ def vo_subtitles_tab():
                     file_types=[".mp4", ".mov", ".avi"],
                     elem_classes="gradio-file"
                 )
-                submit_btn = gr.Button("Generate Video", variant="primary", elem_classes="gradio-button")
+                srt_only_checkbox = gr.Checkbox(
+                    label="SRT only (no video burn-in)",
+                    value=False,
+                    info="Skip video overlay and just generate the SRT file.",
+                    elem_classes="gradio-checkbox"
+                )
+                submit_btn = gr.Button("Generate", variant="primary", elem_classes="gradio-button")
 
                 with gr.Accordion("Settings", open=False, elem_classes="gradio-accordion"):
                     diarize_checkbox = gr.Checkbox(
@@ -249,6 +237,11 @@ def vo_subtitles_tab():
                     visible=False,
                     elem_classes="gradio-textbox"
                 )
+                srt_output = gr.File(
+                    label="Download SRT File",
+                    visible=False,
+                    elem_classes="gradio-file"
+                )
                 with gr.Accordion("Raw Subtitles", open=False, elem_classes="gradio-accordion"):
                     raw_subtitles_output = gr.HTML(
                         label="Raw Subtitles",
@@ -261,6 +254,7 @@ def vo_subtitles_tab():
                     [
                         "examples/short_example.mp4",
                         False,
+                        False,
                         24,
                         "None",
                         "Bottom Center",
@@ -272,6 +266,7 @@ def vo_subtitles_tab():
                     [
                         "examples/talk_example.mp4",
                         True,
+                        False,
                         24,
                         "None",
                         "Bottom Center",
@@ -284,6 +279,7 @@ def vo_subtitles_tab():
                 inputs=[
                     video_input,
                     diarize_checkbox,
+                    srt_only_checkbox,
                     font_size_slider,
                     background_style_radio,
                     alignment_dropdown,
@@ -295,10 +291,11 @@ def vo_subtitles_tab():
                 outputs=[
                     video_output,
                     error_output,
-                    raw_subtitles_output
+                    raw_subtitles_output,
+                    srt_output
                 ],
                 fn=process_uploaded_video,
-                cache_examples=True,
+                cache_examples=False,
                 label="Try an Example",
             )
 
@@ -307,6 +304,7 @@ def vo_subtitles_tab():
             inputs=[
                 video_input,
                 diarize_checkbox,
+                srt_only_checkbox,
                 font_size_slider,
                 background_style_radio,
                 alignment_dropdown,
@@ -318,7 +316,8 @@ def vo_subtitles_tab():
             outputs=[
                 video_output,
                 error_output,
-                raw_subtitles_output
+                raw_subtitles_output,
+                srt_output
             ],
             api_name="generate_video"
         )

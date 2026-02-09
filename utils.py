@@ -3,9 +3,9 @@ import subprocess
 import re
 import json
 import time
+import threading
 import requests
 from pysubs2 import SSAFile, SSAEvent
-import Levenshtein
 from pydantic import BaseModel
 from mistralai import Mistral
 
@@ -17,6 +17,29 @@ if not api_key:
 client = Mistral(api_key=api_key)
 model = "voxtral-mini-2602"
 translation_model = "mistral-small-latest"
+
+def run_with_timeout(func, args=(), kwargs={}, timeout=300):
+    result = [None]
+    error = [None]
+
+    def target():
+        try:
+            result[0] = func(*args, **kwargs)
+        except Exception as e:
+            error[0] = str(e)
+
+    thread = threading.Thread(target=target)
+    thread.start()
+    thread.join(timeout=timeout)
+
+    if thread.is_alive():
+        return None, "Processing timed out after 5 minutes."
+    if error[0]:
+        return None, error[0]
+    return result[0], None
+
+def sanitize_filename(name):
+    return re.sub(r'[^\w\s\-.]', '_', name).strip()
 
 class Segment(BaseModel):
     id: int
@@ -331,6 +354,25 @@ def create_ass_file(
             sub.events.append(line)
 
     sub.save(srt_path)
+
+def format_srt_time(seconds):
+    hours = int(seconds // 3600)
+    minutes = int((seconds % 3600) // 60)
+    secs = seconds % 60
+    return f"{hours:02d}:{minutes:02d}:{secs:06.3f}".replace('.', ',')
+
+def create_srt_file(subtitles, srt_path="subtitles.srt"):
+    has_word_granularity = len(subtitles) > 0 and len(subtitles[0]) == 5
+    with open(srt_path, "w", encoding="utf-8") as f:
+        for i, subtitle in enumerate(subtitles, start=1):
+            if has_word_granularity:
+                start, end, text, _, _ = subtitle
+            else:
+                start, end, text, _ = subtitle
+            f.write(f"{i}\n")
+            f.write(f"{format_srt_time(start)} --> {format_srt_time(end)}\n")
+            f.write(f"{text}\n\n")
+    return srt_path
 
 def get_video_duration(video_path):
     cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", video_path]

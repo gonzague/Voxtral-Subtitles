@@ -10,8 +10,7 @@ def how_it_works_tab():
             gr.Markdown(
                 """
                 <div style='padding: 20px;'>
-                This app allows you to generate subtitles for videos with word-level segmentation, diarization, or even translated subtitles from multiple languages.
-                Below is a detailed, step-by-step breakdown of how each feature works:
+                This app generates subtitles for videos using Voxtral Transcribe 2.0. It supports word-level timestamps, speaker diarization, multi-language translation, and SRT file export.
 
                 ### **1. VO Subtitles**
                 **Purpose:** Generate subtitles with word-level precision and optional speaker diarization.
@@ -19,47 +18,31 @@ def how_it_works_tab():
                 **How it works:**
                 1. **Upload a Video:** Select a video file (MP4, MOV, or AVI).
                 2. **Audio Extraction:** The app extracts the audio using `ffmpeg`.
-                3. **API Calls:**
-                   - The app makes **two API calls** to Mistral:
-                     - First, with `diarize=True` to identify speakers and segment-level timestamps.
-                     - Second, with `granularity="word"` to get word-level timestamps.
-                   This is required as diarization and word granularity are not currently available simultaneously.
-                4. **Mapping Speakers to Words:**
-                   - Each word timestamp is matched to a speaker using the segment-level diarization transcription.
-                   - Words are grouped into subtitle lines (max 80 chars), split at punctuation or time gaps, this can be freely customized.
-                5. **Subtitle Styling:** Customize font, size, alignment, and colors for speakers.
-                6. **Overlay:** The app generates an `.ass` file and overlays subtitles onto the video using `ffmpeg`.
-                7. **Output:** The processed video with subtitles and a raw HTML output of subtitles with timestamps.
+                3. **API Calls:** Two calls to Voxtral — one with diarization for speaker identification, one with word-level granularity for precise timestamps.
+                4. **Mapping Speakers to Words:** Each word is matched to a speaker using segment-level diarization.
+                5. **SRT Export:** A downloadable `.srt` file is generated, named after your video.
+                6. **Video Overlay (optional):** If "SRT only" is unchecked, subtitles are burned into the video with customizable font, size, alignment, and speaker colors.
+                7. **Output:** SRT file download, optional processed video, and raw subtitle preview.
 
                 ### **2. Multilingual Subtitles**
-                **Purpose:** Translate subtitles into another language, with optional speaker diarization.
+                **Purpose:** Translate subtitles into multiple languages simultaneously.
 
                 **How it works:**
                 1. **Upload a Video:** Select a video file (MP4, MOV, or AVI).
-                2. **Audio Extraction:** The app extracts the audio using `ffmpeg`.
-                3. **API Call:**
-                   - The app calls Mistral’s API with `diarize=True` (if enabled).
-                   - The transcription is translated into the selected language using Mistral Small.
-                4. **Subtitle Splitting:**
-                   - Translated text is split into lines (max 80 chars) using punctuation or time gaps.
-                   - Timing is preserved by distributing the original segment’s duration.
-                5. **Subtitle Styling:** Customize font, size, alignment, and colors for speakers.
-                6. **Overlay:** The app generates an `.ass` file and overlays translated subtitles onto the video.
-                7. **Output:** The processed video with translated subtitles and a raw HTML output.
+                2. **Select Languages:** Choose one or more target languages (French, English, Spanish, German selected by default).
+                3. **Transcription & Translation:** Audio is transcribed via Voxtral, then translated into each selected language using Mistral Small.
+                4. **SRT Export:** One `.srt` file per language, named `VideoTitle_Language.srt`. Multiple languages are bundled into a `.zip` file.
+                5. **Video Overlay (optional):** If "SRT only" is unchecked, the first selected language is burned into the video.
+                6. **Output:** SRT/ZIP download, optional processed video, and subtitle preview.
 
                 ### **3. Transcription**
-                **Purpose:** Generate a text transcription, with optional speaker diarization.
+                **Purpose:** Generate a text transcription with optional speaker diarization and SRT export.
 
                 **How it works:**
                 1. **Upload Audio/Video:** Select an audio or video file (MP3, WAV, MP4, MOV, or AVI).
-                2. **API Call:**
-                   - With diarization: Returns segments with speaker IDs.
-                   - Without diarization: Returns raw text.
-                3. **Output Formatting:**
-                   - With diarization: Each segment is color-coded by speaker.
-                   - Without diarization: Raw text is displayed as-is.
-                4. **Output:** A formatted HTML transcription.
-
+                2. **Transcription:** Audio is transcribed with segment-level timestamps via Voxtral.
+                3. **SRT Export:** A downloadable `.srt` file is generated from the transcription segments.
+                4. **Output:** Formatted transcription (color-coded by speaker if diarization is enabled) and SRT file download.
 
                 </div>
                 """,
@@ -69,13 +52,15 @@ def how_it_works_tab():
 with open("styles.css", "r") as f:
     css = f.read()
 
-with gr.Blocks(title="Voxtral Transcribe - Subtitles Space", css=css) as demo:
-    gr.Markdown("# Voxtral Transcribe - Subtitles Space\n\nA gradio space leveraging Voxtral Transcribe 2.0 for multiple use cases focused on subtitle creation and transcription.", elem_classes="gradio-markdown")
+with gr.Blocks(title="Voxtral Subtitles — Transcribe, Translate & Export SRT", css=css) as demo:
+    gr.Markdown("# Voxtral Subtitles\n\nTranscribe, translate, and export subtitles using Voxtral Transcribe 2.0. Supports word-level timestamps, speaker diarization, multi-language SRT export, and optional video burn-in.", elem_classes="gradio-markdown")
 
     with gr.Tabs(elem_classes="gradio-tab"):
         vo_subtitles_tab()
         multilingual_tab()
         transcription_tab()
         how_it_works_tab()
+
+    gr.Markdown("Made by [gonzague](http://github.com/gonzague/) — Powered by [Voxtral](https://mistral.ai/) & [Gradio](https://gradio.app/)", elem_classes="gradio-markdown")
 
 demo.launch(debug=True)

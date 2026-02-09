@@ -5,37 +5,49 @@ def process_transcription(video_file, diarize=True, progress=gr.Progress()):
     try:
         cleanup_files()
         video_path = video_file.name
-        progress(0.1, desc=f"Extracting audio from video...")
+        video_title = sanitize_filename(os.path.splitext(os.path.basename(video_path))[0])
+        progress(0.1, desc="Extracting audio from video...")
         audio_path = extract_audio_from_video(video_path)
 
+        progress(0.5, desc="Transcribing audio...")
+        transcription_response = transcribe_audio(
+            audio_path,
+            granularity="segment",
+            diarize=diarize
+        )
+        segments = transcription_response.get("segments", [])
+
+        if not segments:
+            text = transcription_response.get("text", "")
+            if not text:
+                return (
+                    gr.HTML(value="<div style='color: #FF5733; background: #121212; padding: 10px; border-radius: 8px;'>No transcription found.</div>", visible=True),
+                    gr.File(visible=False)
+                )
+            html_output = f"<div style='white-space: pre-wrap; font-size: 16px; line-height: 1.5; color: #FFFFFF; background: #121212; padding: 10px; border-radius: 8px;'>{text}</div>"
+            return gr.HTML(value=html_output, visible=True), gr.File(visible=False)
+
+        # Build subtitle tuples and HTML
+        subtitles = []
+        unique_speakers = set()
+        for seg in segments:
+            start = seg["start"]
+            end = seg["end"]
+            text = seg.get("text", "")
+            speaker = seg.get("speaker_id", "speaker_null")
+            subtitles.append((start, end, text, speaker))
+            unique_speakers.add(speaker)
+
+        default_colors = [
+            "#00FF00", "#FF00FF", "#00FFFF", "#FF0000", "#FFFF00", "#0000FF",
+            "#FF8000", "#8000FF", "#00FF80", "#FF0080", "#80FF00", "#0080FF",
+        ]
+        speaker_colors = {}
+        for i, speaker in enumerate(unique_speakers):
+            speaker_colors[speaker] = default_colors[i % len(default_colors)]
+        speaker_colors["speaker_null"] = "#FFFFFF"
+
         if diarize:
-            progress(0.5, desc="Transcribing with diarization and segment granularity...")
-            transcription_response = transcribe_audio(audio_path, granularity="segment", diarize=True)
-            segments = transcription_response.get("segments", [])
-
-            if not segments:
-                return gr.HTML(value="<div style='color: #FF5733; background: #121212; padding: 10px; border-radius: 8px;'>No transcription segments found.</div>", visible=True)
-
-            unique_speakers = set(seg.get("speaker_id", "speaker_null") for seg in segments)
-            speaker_colors = {}
-            default_colors = [
-                "#00FF00",  # Lime
-                "#FF00FF",  # Magenta
-                "#00FFFF",  # Cyan
-                "#FF0000",  # Red
-                "#FFFF00",  # Yellow
-                "#0000FF",  # Blue
-                "#FF8000",  # Orange
-                "#8000FF",  # Purple
-                "#00FF80",  # Spring Green
-                "#FF0080",  # Pink
-                "#80FF00",  # Chartreuse
-                "#0080FF",  # Azure
-            ]
-            for i, speaker in enumerate(unique_speakers):
-                speaker_colors[speaker] = default_colors[i % len(default_colors)]
-            speaker_colors["speaker_null"] = "#FFFFFF"
-
             html_output = "<div style='white-space: pre-wrap; font-size: 16px; line-height: 1.5; background: #121212; padding: 10px; border-radius: 8px;'>"
             for seg in segments:
                 speaker = seg.get("speaker_id", "speaker_null")
@@ -44,25 +56,25 @@ def process_transcription(video_file, diarize=True, progress=gr.Progress()):
                 html_output += f"<span style='color: {color};'><b>{speaker}:</b> {text}</span><br/>"
             html_output += "</div>"
         else:
-            progress(0.5, desc="Transcribing without diarization...")
-            transcription_response = transcribe_audio(audio_path, granularity=None, diarize=False)
-            text = transcription_response.get("text", "")
+            full_text = " ".join(seg.get("text", "") for seg in segments)
+            html_output = f"<div style='white-space: pre-wrap; font-size: 16px; line-height: 1.5; color: #FFFFFF; background: #121212; padding: 10px; border-radius: 8px;'>{full_text}</div>"
 
-            if not text:
-                return gr.HTML(value="<div style='color: #FF5733; background: #121212; padding: 10px; border-radius: 8px;'>No transcription text found.</div>", visible=True)
+        srt_path = create_srt_file(subtitles, srt_path=f"{video_title}.srt")
 
-            html_output = f"<div style='white-space: pre-wrap; font-size: 16px; line-height: 1.5; color: #FFFFFF; background: #121212; padding: 10px; border-radius: 8px;'>{text}</div>"
         progress(1.0, desc="Done.")
-        return gr.HTML(value=html_output, visible=True)
+        return gr.HTML(value=html_output, visible=True), gr.File(visible=True, value=srt_path)
     except Exception as e:
         cleanup_files()
         progress(0, desc=f"Error: {str(e)}")
-        return gr.HTML(value=f"<div style='color: #FF5733; background: #121212; padding: 10px; border-radius: 8px;'>{str(e)}</div>", visible=True)
+        return (
+            gr.HTML(value=f"<div style='color: #FF5733; background: #121212; padding: 10px; border-radius: 8px;'>{str(e)}</div>", visible=True),
+            gr.File(visible=False)
+        )
 
 def transcription_tab():
     with gr.TabItem("Transcription", elem_classes="gradio-tabitem"):
         gr.Markdown("## Transcription", elem_classes="gradio-markdown")
-        gr.Markdown("Upload an audio or video file to generate a transcription.", elem_classes="gradio-markdown")
+        gr.Markdown("Upload an audio or video file to generate a transcription with downloadable SRT.", elem_classes="gradio-markdown")
 
         with gr.Row():
             with gr.Column(scale=1, elem_classes="input-column"):
@@ -82,6 +94,11 @@ def transcription_tab():
 
         with gr.Column(scale=2, elem_classes="output-column"):
             transcription_output = gr.HTML(label="Transcription", visible=True)
+            srt_output = gr.File(
+                label="Download SRT File",
+                visible=False,
+                elem_classes="gradio-file"
+            )
 
         with gr.Row():
             gr.Examples(
@@ -90,15 +107,15 @@ def transcription_tab():
                     ["examples/talk_example.mp4", True],
                 ],
                 inputs=[audio_input, diarize_checkbox],
-                outputs=transcription_output,
+                outputs=[transcription_output, srt_output],
                 fn=process_transcription,
-                cache_examples=True,
+                cache_examples=False,
                 label="Try an Example",
             )
 
         submit_btn.click(
             fn=process_transcription,
             inputs=[audio_input, diarize_checkbox],
-            outputs=transcription_output,
+            outputs=[transcription_output, srt_output],
             api_name="transcribe_audio"
         )
